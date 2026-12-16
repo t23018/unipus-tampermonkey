@@ -2,7 +2,7 @@
 // @name         U校园学习辅助面板
 // @name:zh-CN   U校园学习辅助面板
 // @namespace    https://github.com/kohl7614/unipus-helper
-// @version      0.1.1
+// @version      0.1.2
 // @description  在 U校园页面中分析题目、建议答案，并可选择自动填充或手动确认提交
 // @author       Copilot
 // @match        https://u.unipus.cn/*
@@ -23,6 +23,7 @@
     enabled: false,
     autoFill: false,
     autoSubmit: false,
+    autoNext: false,
     autoPlayAudio: false,
     intervalSeconds: 8,
     endpoint: 'https://api.siliconflow.cn/v1/chat/completions',
@@ -89,6 +90,7 @@
           <label><input id="unipus-enabled" type="checkbox"> 启用观察</label>
           <label><input id="unipus-autofill" type="checkbox"> 自动填充</label>
           <label><input id="unipus-autosubmit" type="checkbox"> 允许提交</label>
+          <label><input id="unipus-autonext" type="checkbox"> 提交后自动下一题</label>
           <label><input id="unipus-autoplay" type="checkbox"> 自动播放音频</label>
         </div>
         <label>AI 接口地址
@@ -98,7 +100,7 @@
           <input id="unipus-key" type="password" autocomplete="off">
         </label>
         <label>模型
-          <input id="unipus-model" type="text" placeholder="Qwen/Qwen2.5-7B-Instruct">
+          <input id="unipus-model" type="text" placeholder="gpt-4o-mini">
         </label>
         <label>检测间隔（秒）
           <input id="unipus-interval" type="number" min="3" max="300" step="1">
@@ -124,6 +126,7 @@
     bindCheckbox('unipus-enabled', 'enabled');
     bindCheckbox('unipus-autofill', 'autoFill');
     bindCheckbox('unipus-autosubmit', 'autoSubmit');
+    bindCheckbox('unipus-autonext', 'autoNext');
     bindCheckbox('unipus-autoplay', 'autoPlayAudio');
 
     const bindText = (id, key, isPassword = false) => {
@@ -342,11 +345,37 @@
     if (!settings.autoSubmit || result?.submit !== true) return false;
     const candidates = [...document.querySelectorAll('button, input[type="submit"], [role="button"]')]
       .filter(el => el.offsetParent !== null)
-      .filter(el => /提交|保存|下一题|完成|submit|save|next|finish/i.test((el.innerText || el.value || '').replace(/\s+/g, ' ')));
+      .filter(el => /提交|submit/i.test((el.innerText || el.value || '').replace(/\s+/g, ' ')));
     const first = candidates[0];
     if (!first) return false;
     first.click();
     return true;
+  }
+
+  function waitForNextQuestion(timeoutMs = 20000) {
+    return new Promise(resolve => {
+      const deadline = Date.now() + timeoutMs;
+      const check = () => {
+        const nextButton = [...document.querySelectorAll('button, input[type="button"], [role="button"], a')]
+          .filter(el => el.offsetParent !== null)
+          .find(el =>
+            /下一题|继续|next|continue/i.test((el.innerText || el.value || '').replace(/\s+/g, ' ')) &&
+            !el.disabled &&
+            el.getAttribute('aria-disabled') !== 'true'
+          );
+
+        if (nextButton) {
+          nextButton.click();
+          resolve('已进入下一题。');
+        } else if (Date.now() >= deadline) {
+          resolve('已提交，但未找到可用的“下一题/继续”按钮。');
+        } else {
+          window.setTimeout(check, 500);
+        }
+      };
+
+      window.setTimeout(check, 1200);
+    });
   }
 
   async function analyzeAndApply(showOutput = true) {
@@ -373,16 +402,23 @@
         `附件：${JSON.stringify(context.attachments)}`,
         `提交按钮：${JSON.stringify(context.submitButtons)}`,
         '请根据控件的 domIndex 返回 actions；选项题可用 checked=true；填空和评论可用 value。',
-        '除非用户明确要求并且页面任务已准备就绪，否则 submit 必须为 false。'
+        settings.autoSubmit
+          ? '用户已启用自动提交；当本题答案已完整且页面上存在提交按钮时，submit 可设为 true。'
+          : 'submit 必须为 false。'
       ].join('\n');
 
       const result = await aiRequest(prompt);
       const applied = applyActions(result);
       const submitted = submitIfAllowed(result);
+      let nextStatus = '';
+      if (submitted && settings.autoNext) {
+        nextStatus = await waitForNextQuestion();
+      }
       setOutput([
         result.message || '分析完成。',
         `已填充/选择：${applied}`,
-        `已提交：${submitted ? '是' : '否'}`
+        `已提交：${submitted ? '是' : '否'}`,
+        ...(nextStatus ? [nextStatus] : [])
       ].join('\n'));
     } catch (error) {
       setOutput(`分析失败：${error.message}`);
