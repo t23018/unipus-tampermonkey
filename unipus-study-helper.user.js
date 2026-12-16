@@ -2,16 +2,14 @@
 // @name         U校园学习辅助面板
 // @name:zh-CN   U校园学习辅助面板
 // @namespace    https://github.com/kohl7614/unipus-helper
-// @version      0.1.2
-// @description  在 U校园页面中分析题目、建议答案，并可选择自动填充或手动确认提交
+// @version      0.2.0
+// @description  在本地题库中查找 U校园题目，并可选择自动填充或提交
 // @author       Copilot
 // @match        https://u.unipus.cn/*
 // @match        https://*.unipus.cn/*
 // @grant        GM_addStyle
 // @grant        GM_getValue
 // @grant        GM_setValue
-// @grant        GM_xmlhttpRequest
-// @connect      *
 // @run-at       document-end
 // ==/UserScript==
 
@@ -19,23 +17,21 @@
   'use strict';
 
   const SETTINGS_KEY = 'unipus-study-helper-settings-v1';
+  const BANK_KEY = 'unipus-study-helper-question-bank-v1';
   const defaults = {
     enabled: false,
     autoFill: false,
     autoSubmit: false,
     autoNext: false,
     autoPlayAudio: false,
-    intervalSeconds: 8,
-    endpoint: 'https://api.siliconflow.cn/v1/chat/completions',
-    apiKey: '',
-    model: 'Qwen/Qwen2.5-7B-Instruct'
+    intervalSeconds: 8
   };
   let settings = { ...defaults, ...GM_getValue(SETTINGS_KEY, {}) };
-  if (!settings.endpoint) settings.endpoint = defaults.endpoint;
-  if (settings.model === 'gpt-4o-mini') settings.model = defaults.model;
+  let questionBank = GM_getValue(BANK_KEY, []);
+  if (!Array.isArray(questionBank)) questionBank = [];
   let running = false;
   let timer = null;
-  let lastHtml = '';
+  let lastQuestionKey = '';
 
   GM_addStyle(`
     #unipus-study-panel {
@@ -56,9 +52,11 @@
       display:grid; grid-template-columns:1fr 1fr; gap:7px 10px; margin-bottom:10px;
     }
     #unipus-study-panel label { display:flex; align-items:center; gap:6px; }
-    #unipus-study-panel input[type="text"], #unipus-study-panel input[type="password"], #unipus-study-panel input[type="url"], #unipus-study-panel input[type="number"] {
+    #unipus-study-panel input[type="text"], #unipus-study-panel input[type="number"], #unipus-study-panel textarea {
       width:100%; box-sizing:border-box; padding:7px 8px; border:1px solid #cbd5e1; border-radius:6px;
+      font:inherit;
     }
+    #unipus-study-panel textarea { min-height:54px; resize:vertical; }
     #unipus-study-panel button {
       border:0; border-radius:7px; padding:8px 10px; cursor:pointer; background:#2563eb; color:white;
     }
@@ -93,23 +91,24 @@
           <label><input id="unipus-autonext" type="checkbox"> 提交后自动下一题</label>
           <label><input id="unipus-autoplay" type="checkbox"> 自动播放音频</label>
         </div>
-        <label>AI 接口地址
-          <input id="unipus-endpoint" type="url" placeholder="https://api.siliconflow.cn/v1/chat/completions">
+        <label>题干
+          <textarea id="unipus-question" placeholder="读取当前页面题干，或在此手动输入"></textarea>
         </label>
-        <label>API Key
-          <input id="unipus-key" type="password" autocomplete="off">
-        </label>
-        <label>模型
-          <input id="unipus-model" type="text" placeholder="gpt-4o-mini">
+        <label>答案
+          <textarea id="unipus-answer" placeholder="输入已确认的答案，保存到本地题库"></textarea>
         </label>
         <label>检测间隔（秒）
           <input id="unipus-interval" type="number" min="3" max="300" step="1">
         </label>
         <div class="unipus-actions">
-          <button type="button" id="unipus-analyze">分析当前题目</button>
+          <button type="button" id="unipus-read">读取当前题</button>
+          <button type="button" id="unipus-search">查找本地题库</button>
+        </div>
+        <div class="unipus-actions">
+          <button type="button" id="unipus-save">保存题目和答案</button>
           <button type="button" id="unipus-run" class="secondary">开始观察</button>
         </div>
-        <pre id="unipus-output">请先填写 AI 接口信息，再进行分析。</pre>
+        <pre id="unipus-output">本地题库为空。先录入并保存已确认的题目与答案。</pre>
       </div>
     `;
     document.documentElement.appendChild(panel);
@@ -129,19 +128,6 @@
     bindCheckbox('unipus-autonext', 'autoNext');
     bindCheckbox('unipus-autoplay', 'autoPlayAudio');
 
-    const bindText = (id, key, isPassword = false) => {
-      const el = document.getElementById(id);
-      el.value = settings[key] || '';
-      el.addEventListener('change', () => {
-        settings[key] = el.value.trim();
-        saveSettings();
-      });
-      if (isPassword) el.type = 'password';
-    };
-    bindText('unipus-endpoint', 'endpoint');
-    bindText('unipus-key', 'apiKey', true);
-    bindText('unipus-model', 'model');
-
     const interval = document.getElementById('unipus-interval');
     interval.value = settings.intervalSeconds;
     interval.addEventListener('change', () => {
@@ -153,7 +139,9 @@
     document.getElementById('unipus-minimize').addEventListener('click', () => {
       panel.classList.toggle('unipus-minimized');
     });
-    document.getElementById('unipus-analyze').addEventListener('click', analyzeAndApply);
+    document.getElementById('unipus-read').addEventListener('click', readCurrentQuestion);
+    document.getElementById('unipus-search').addEventListener('click', () => lookupCurrentQuestion(true));
+    document.getElementById('unipus-save').addEventListener('click', saveCurrentQuestion);
     document.getElementById('unipus-run').addEventListener('click', updateRunningState);
 
     makeDraggable(panel);
@@ -211,101 +199,73 @@
     if (!running) return;
     if (timer) window.clearTimeout(timer);
     timer = window.setTimeout(async () => {
-      await analyzeAndApply(false);
+      await lookupCurrentQuestion(false);
       scheduleAnalyze();
     }, settings.intervalSeconds * 1000);
   }
 
-  function collectPageContext() {
-    const main = document.querySelector('main') || document.body;
-    const text = (main.innerText || '')
-      .replace(/\s+/g, ' ')
+  function normalizeQuestion(text) {
+    return String(text || '')
+      .toLocaleLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
       .trim()
-      .slice(0, 12000);
-
-    const controls = [];
-    getVisibleControls().forEach((el, index) => {
-      const label = el.closest('label')?.innerText ||
-        el.getAttribute('aria-label') ||
-        el.previousElementSibling?.innerText ||
-        el.name ||
-        el.id ||
-        '';
-      const options = el.tagName === 'SELECT'
-        ? [...el.options].map(option => option.textContent.trim()).filter(Boolean)
-        : [];
-      controls.push({
-        index,
-        domIndex: index,
-        tag: el.tagName.toLowerCase(),
-        type: el.type || '',
-        label: label.replace(/\s+/g, ' ').trim().slice(0, 300),
-        value: el.value || '',
-        options
-      });
-    });
-
-    const attachments = [...document.querySelectorAll('a[href]')]
-      .map(link => ({ text: link.innerText.trim(), href: link.href }))
-      .filter(item => item.href && /(\.(pdf|doc|docx|ppt|pptx|txt|mp3|wav)|attachment|download)/i.test(item.href))
-      .slice(0, 30);
-
-    const submitButtons = [...document.querySelectorAll('button, input[type="submit"], [role="button"]')]
-      .map((el, index) => ({ index, text: (el.innerText || el.value || '').replace(/\s+/g, ' ').trim() }))
-      .filter(item => /提交|保存|下一题|完成|submit|save|next|finish/i.test(item.text))
-      .slice(0, 20);
-
-    return { text, controls, attachments, submitButtons, url: location.href };
+      .replace(/\s+/g, ' ');
   }
 
-  function getVisibleControls() {
-    return [...document.querySelectorAll('textarea, input:not([type="hidden"]):not([type="submit"]):not([type="button"]), select')]
-      .filter(el => el.offsetParent !== null);
+  function isVisible(element) {
+    return element.offsetParent !== null;
   }
 
-  function aiRequest(prompt) {
-    if (!settings.endpoint) return Promise.reject(new Error('请先填写 AI 接口地址'));
+  function getCurrentQuestion() {
+    const containers = [...document.querySelectorAll(
+      '[class*="answer_questionBox"], [class*="questionBlockNode"], [class*="question-box"]'
+    )].filter(isVisible);
 
-    const payload = {
-      model: settings.model || defaults.model,
-      temperature: 0,
-      messages: [
-        {
-          role: 'system',
-          content: '你是英语学习辅助助手。只根据题目和页面上下文回答，不得编造缺失内容。以纯 JSON 输出，不要 Markdown。格式：{"message":"简短说明","actions":[{"domIndex":0,"value":"填入值","checked":true}],"submit":false}'
-        },
-        { role: 'user', content: prompt }
-      ]
-    };
+    for (const container of containers) {
+      const stem = container.querySelector(
+        '[class*="question-stem"], [class*="questionstem"], [data-question-stem], [class*="questionTitle"]'
+      );
+      const text = (stem?.innerText || '').replace(/\s+/g, ' ').trim();
+      if (text) return { stem: text, container };
+    }
 
-    return new Promise((resolve, reject) => {
-      GM_xmlhttpRequest({
-        method: 'POST',
-        url: settings.endpoint,
-        headers: {
-          'Content-Type': 'application/json',
-          ...(settings.apiKey ? { Authorization: `Bearer ${settings.apiKey}` } : {})
-        },
-        data: JSON.stringify(payload),
-        timeout: 60000,
-        onload(response) {
-          if (response.status < 200 || response.status >= 300) {
-            reject(new Error(`AI 接口错误 ${response.status}: ${response.responseText.slice(0, 300)}`));
-            return;
-          }
-          try {
-            const data = JSON.parse(response.responseText);
-            const content = data.choices?.[0]?.message?.content || '';
-            const match = content.match(/\{[\s\S]*\}/);
-            resolve(JSON.parse(match ? match[0] : content));
-          } catch (error) {
-            reject(new Error(`无法解析 AI 响应：${error.message}\n${response.responseText.slice(0, 300)}`));
-          }
-        },
-        onerror(error) { reject(new Error(error.error || 'AI 请求失败')); },
-        ontimeout() { reject(new Error('AI 请求超时')); }
-      });
-    });
+    const stem = [...document.querySelectorAll(
+      '[class*="question-stem"], [class*="questionstem"], [data-question-stem], [class*="questionTitle"]'
+    )].find(el => isVisible(el) && el.innerText.trim());
+    if (stem) {
+      return {
+        stem: stem.innerText.replace(/\s+/g, ' ').trim(),
+        container: stem.closest('[class*="question"]') || stem.parentElement
+      };
+    }
+    return null;
+  }
+
+  function readCurrentQuestion() {
+    const question = getCurrentQuestion();
+    if (!question) {
+      setOutput('未能从当前页面识别题干。请手动输入题干和答案后保存。');
+      return;
+    }
+    document.getElementById('unipus-question').value = question.stem;
+    setOutput(`已读取题干。当前本地题库共 ${questionBank.length} 条。`);
+  }
+
+  function saveCurrentQuestion() {
+    const stem = document.getElementById('unipus-question').value.trim();
+    const answer = document.getElementById('unipus-answer').value.trim();
+    const key = normalizeQuestion(stem);
+    if (!key || !answer) {
+      setOutput('保存前请填写题干和答案。');
+      return;
+    }
+
+    const existingIndex = questionBank.findIndex(item => item.key === key);
+    const record = { key, stem, answer, updatedAt: new Date().toISOString() };
+    if (existingIndex >= 0) questionBank[existingIndex] = record;
+    else questionBank.push(record);
+    GM_setValue(BANK_KEY, questionBank);
+    setOutput(`已保存到本机题库（${questionBank.length} 条）。题库不会上传到服务器。`);
   }
 
   function setNativeValue(element, value) {
@@ -320,35 +280,69 @@
     element.dispatchEvent(new Event('change', { bubbles: true }));
   }
 
-  function applyActions(result) {
-    if (!settings.autoFill || !Array.isArray(result?.actions)) return 0;
-    let applied = 0;
-    const controls = getVisibleControls();
+  function applyAnswer(question, answer) {
+    const container = question.container || document;
+    const normalizedAnswer = normalizeQuestion(answer);
+    const options = [...container.querySelectorAll('[class*="answer_option"], [class*="option"]')]
+      .filter(isVisible)
+      .filter(el => {
+        const text = (el.innerText || '').replace(/\s+/g, ' ').trim();
+        return text && text.length <= 300;
+      });
+    const matchingOption = options.find(el => normalizeQuestion(el.innerText) === normalizedAnswer);
+    if (matchingOption) {
+      matchingOption.click();
+      return '已选择匹配选项';
+    }
 
-    for (const action of result.actions) {
-      const el = controls[action.domIndex];
-      if (!el) continue;
-
-      if (el instanceof HTMLInputElement && (el.type === 'radio' || el.type === 'checkbox')) {
-        el.checked = Boolean(action.checked);
-        el.dispatchEvent(new Event('change', { bubbles: true }));
-        applied++;
-      } else if (typeof action.value === 'string') {
-        setNativeValue(el, action.value);
-        applied++;
+    const controls = [...container.querySelectorAll(
+      'textarea, input:not([type="hidden"]):not([type="submit"]):not([type="button"]), select, [contenteditable="true"]'
+    )].filter(isVisible);
+    for (const control of controls) {
+      if (control instanceof HTMLInputElement && ['radio', 'checkbox'].includes(control.type)) {
+        const label = control.labels?.[0]?.innerText ||
+          control.closest('label')?.innerText ||
+          control.parentElement?.innerText ||
+          control.value;
+        if (normalizeQuestion(label) === normalizedAnswer) {
+          control.checked = true;
+          control.dispatchEvent(new Event('change', { bubbles: true }));
+          return '已勾选匹配选项';
+        }
+      } else if (control instanceof HTMLSelectElement) {
+        const option = [...control.options].find(item =>
+          normalizeQuestion(item.textContent) === normalizedAnswer
+        );
+        if (option) {
+          setNativeValue(control, option.value);
+          return '已选择下拉选项';
+        }
+      } else if (control.isContentEditable) {
+        control.textContent = answer;
+        control.dispatchEvent(new Event('input', { bubbles: true }));
+        return '已填入文本';
+      } else {
+        setNativeValue(control, answer);
+        return '已填入文本';
       }
     }
-    return applied;
+    return '答案已找到，但当前题型无法自动填入；请核对题干和答案。';
   }
 
-  function submitIfAllowed(result) {
-    if (!settings.autoSubmit || result?.submit !== true) return false;
-    const candidates = [...document.querySelectorAll('button, input[type="submit"], [role="button"]')]
-      .filter(el => el.offsetParent !== null)
-      .filter(el => /提交|submit/i.test((el.innerText || el.value || '').replace(/\s+/g, ' ')));
-    const first = candidates[0];
-    if (!first) return false;
-    first.click();
+  function submitCurrentQuestion(question) {
+    if (!settings.autoSubmit) return false;
+    const scope = question.container?.closest('[class*="questionBlockNode"]') ||
+      question.container ||
+      document;
+    const submit = [...scope.querySelectorAll('button, input[type="submit"], [role="button"], span, div')]
+      .filter(isVisible)
+      .find(el =>
+        (el.innerText || el.value || '').replace(/\s+/g, ' ').trim() === '提交' &&
+        !el.disabled &&
+        el.getAttribute('aria-disabled') !== 'true'
+      );
+    if (!submit) return false;
+    submit.click();
     return true;
   }
 
@@ -378,51 +372,37 @@
     });
   }
 
-  async function analyzeAndApply(showOutput = true) {
-    if (!settings.enabled && showOutput) {
-      setOutput('请先勾选“启用观察”或点击开始观察。');
+  async function lookupCurrentQuestion(showOutput = true) {
+    const question = getCurrentQuestion();
+    const stem = (document.getElementById('unipus-question').value || question?.stem || '').trim();
+    const key = normalizeQuestion(stem);
+    if (!key) {
+      if (showOutput) setOutput('当前页面未识别到题干，请先点击“读取当前题”或手动输入。');
       return;
     }
-    if (!settings.endpoint) {
-      setOutput(showOutput ? '请先填写 AI 接口地址。' : '等待：未填写 AI 接口地址。');
+    if (running && key === lastQuestionKey) return;
+
+    const record = questionBank.find(item => item.key === key);
+    if (!record) {
+      if (showOutput) setOutput(`本地题库未找到匹配题目（${questionBank.length} 条）。先录入已确认的题目和答案。`);
       return;
     }
 
-    const context = collectPageContext();
-    const signature = JSON.stringify({ text: context.text, controls: context.controls });
-    if (signature === lastHtml && running) return;
-    lastHtml = signature;
-
-    if (showOutput) setOutput('正在分析当前页面…');
-    try {
-      const prompt = [
-        `页面地址：${context.url}`,
-        `页面文本：${context.text}`,
-        `可操作控件：${JSON.stringify(context.controls)}`,
-        `附件：${JSON.stringify(context.attachments)}`,
-        `提交按钮：${JSON.stringify(context.submitButtons)}`,
-        '请根据控件的 domIndex 返回 actions；选项题可用 checked=true；填空和评论可用 value。',
-        settings.autoSubmit
-          ? '用户已启用自动提交；当本题答案已完整且页面上存在提交按钮时，submit 可设为 true。'
-          : 'submit 必须为 false。'
-      ].join('\n');
-
-      const result = await aiRequest(prompt);
-      const applied = applyActions(result);
-      const submitted = submitIfAllowed(result);
-      let nextStatus = '';
-      if (submitted && settings.autoNext) {
-        nextStatus = await waitForNextQuestion();
+    document.getElementById('unipus-question').value = record.stem;
+    document.getElementById('unipus-answer').value = record.answer;
+    let status = '题库命中';
+    if (settings.autoFill && question) {
+      status = applyAnswer(question, record.answer);
+      lastQuestionKey = key;
+      if (settings.autoSubmit) {
+        const submitted = submitCurrentQuestion(question);
+        status += submitted ? '；已提交' : '；未找到可用的提交按钮';
+        if (submitted && settings.autoNext) {
+          status += `；${await waitForNextQuestion()}`;
+        }
       }
-      setOutput([
-        result.message || '分析完成。',
-        `已填充/选择：${applied}`,
-        `已提交：${submitted ? '是' : '否'}`,
-        ...(nextStatus ? [nextStatus] : [])
-      ].join('\n'));
-    } catch (error) {
-      setOutput(`分析失败：${error.message}`);
     }
+    if (showOutput) setOutput(`${status}\n答案：${record.answer}`);
   }
 
   function maybeAutoPlayAudio() {
