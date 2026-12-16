@@ -4,14 +4,17 @@
 
 脚本地址：https://raw.githubusercontent.com/t23018/unipus-tampermonkey/main/unipus-study-helper.user.js
 
-## GitHub 开源题库搜索
+## 外部开源题库
 
-教材目录与答案知识库来自 [Han-maker-wp/unipus-agent](https://github.com/Han-maker-wp/unipus-agent)，上游仓库声明采用 MIT 许可证。脚本读取其 knowledge/INDEX.md 和所选教材的 Markdown 文件，在浏览器本地按题干关键词检索；当前题目不会发送到 AI 服务或作为搜索参数上传。保留上游来源标注。
+检索来源：
 
-使用时先从教材下拉列表选择教材，再点“读取当前题”或输入单元/题干关键词，点击“搜索 GitHub 题库”。命中结果仅作为参考片段显示，不会自动填答案。
+- [Han-maker-wp/unipus-agent](https://github.com/Han-maker-wp/unipus-agent)：教材目录索引，约 200 本教材知识库。
+- [Tat-akat/Unipus-Leaner](https://github.com/Tat-akat/Unipus-Leaner)：《新视野大学英语（第四版）视听说教程1》答案资料，覆盖 Unit 1、3、5。
 
-本地题库仍可保存用户自行核实的题目与答案，并对相同题干进行本地匹配。自动填充、提交和下一题均为独立开关。
+两个上游仓库均声明采用 MIT 许可证，脚本保留来源标注，不把题库文件复制进本仓库。用户选择教材后，脚本从对应 GitHub Raw 文件读取 Markdown，并在浏览器本地按题干关键词检索；当前题目不会作为查询参数发送到 GitHub 或 AI 服务。
 
-## 注意
+使用时从教材下拉列表选择教材，点“读取当前题”或输入单元/题干关键词，再点“搜索 GitHub 题库”。结果以参考片段显示，不会自动填答案。
 
-上游答案库来源与教材/题目版权应遵守原作者及权利方要求；仅供个人学习核对。上游内容可能不覆盖当前教材版本或课程。
+本地题库仍可保存用户自行核实的答案并按相同题干匹配。自动填充、提交和下一题均为独立开关。
+
+题库覆盖可能与课程版本不一致；请按教材、单元和题号核对答案，并遵守上游仓库许可及学校/平台规定。
