@@ -1,13 +1,11 @@
-# U校园 Tampermonkey 学习辅助脚本
+# U校园 Tampermonkey 本地题库辅助脚本
 
 ## 安装
 
-脚本安装地址： https://raw.githubusercontent.com/t23018/unipus-tampermonkey/main/unipus-study-helper.user.js
+脚本地址：https://raw.githubusercontent.com/t23018/unipus-tampermonkey/main/unipus-study-helper.user.js
 
-## SiliconFlow
+## 使用
 
-接口地址和模型已预设为 `https://api.siliconflow.cn/v1/chat/completions` 与 `Qwen/Qwen2.5-7B-Instruct`。在 SiliconFlow 创建 API Key 后，打开 U校园页面右下角面板填写。不要公开分享 API Key。
+脚本不再调用 AI 接口。题干和答案保存在本机 Tampermonkey 存储中，不会上传。先在题目页面点“读取当前题”，填入已核实答案并点“保存题目和答案”；以后相同题干可用“查找本地题库”。也可以开启自动填充，自动匹配本地已保存记录。
 
-## 自动提交与下一题
-
-在面板中分别启用“自动填充”“允许提交”和“提交后自动下一题”。自动下一题只会在脚本成功点击提交后查找并点击可用的“下一题/继续”按钮。请先确认课程规则允许自动化操作。
+自动提交和自动下一题是独立选项，只有开启对应选项才会执行。题库需由用户自行积累；脚本不会搜索 U校园未公开的全局题库接口。
