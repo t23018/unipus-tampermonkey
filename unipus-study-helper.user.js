@@ -109,8 +109,12 @@
         .map(path => ({
           path,
           name: path.split('/').pop().replace(/\.md$/i, '')
-        }))
-        .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+        }));
+      remoteBooks.push({
+        path: 'https://raw.githubusercontent.com/Tat-akat/Unipus-Leaner/main/answers.md',
+        name: '新视野大学英语（第四版）视听说教程1（Tat-akat：Unit 1/3/5）'
+      });
+      remoteBooks.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
 
       select.replaceChildren(new Option('选择教材（共 ' + remoteBooks.length + ' 本）', ''));
       for (const book of remoteBooks) {
@@ -145,7 +149,7 @@
             <option value="">正在读取教材目录…</option>
           </select>
         </label>
-        <small>来源：Han-maker-wp/unipus-agent（MIT）；题目内容仅在本机匹配。</small>
+        <small>来源：Han-maker-wp/unipus-agent、Tat-akat/Unipus-Leaner（均声明 MIT）；题目仅在本机匹配。</small>
         <label>题干
           <textarea id="unipus-question" placeholder="读取当前页面题干，或在此手动输入"></textarea>
         </label>
@@ -508,8 +512,12 @@
 
     setOutput('正在读取并搜索 GitHub 开源题库…');
     try {
-      const encodedPath = bookPath.split('/').map(encodeURIComponent).join('/');
-      const url = `https://raw.githubusercontent.com/Han-maker-wp/unipus-agent/main/${encodedPath}`;
+      const url = bookPath.startsWith('https://')
+        ? bookPath
+        : `https://raw.githubusercontent.com/Han-maker-wp/unipus-agent/main/${bookPath
+          .split('/')
+          .map(encodeURIComponent)
+          .join('/')}`;
       const markdown = await fetchPublicText(url);
       const lines = markdown.split(/\r?\n/);
       const matches = [];
