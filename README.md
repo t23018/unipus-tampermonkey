@@ -2,12 +2,12 @@
 
 ## 安装
 
-点击或将以下地址粘贴到浏览器地址栏，由 Tampermonkey 打开安装页面：
+脚本安装地址： https://raw.githubusercontent.com/t23018/unipus-tampermonkey/main/unipus-study-helper.user.js
 
-`https://raw.githubusercontent.com/t23018/unipus-tampermonkey/main/unipus-study-helper.user.js`
+## SiliconFlow
 
-## SiliconFlow 配置
+接口地址和模型已预设为 `https://api.siliconflow.cn/v1/chat/completions` 与 `Qwen/Qwen2.5-7B-Instruct`。在 SiliconFlow 创建 API Key 后，打开 U校园页面右下角面板填写。不要公开分享 API Key。
 
-脚本已预设兼容接口地址：`https://api.siliconflow.cn/v1/chat/completions`，以及模型 `Qwen/Qwen2.5-7B-Instruct`。在 SiliconFlow 控制台创建 API Key 后，打开 U校园页面右下角辅助面板粘贴到 API Key 一栏。请勿把 Key 分享给他人或提交到仓库。
+## 自动提交与下一题
 
-默认只分析当前页面。需要时单独开启“自动填充”；提交需另外勾选“允许提交”。录音题使用平台原生录音交互。
+在面板中分别启用“自动填充”“允许提交”和“提交后自动下一题”。自动下一题只会在脚本成功点击提交后查找并点击可用的“下一题/继续”按钮。请先确认课程规则允许自动化操作。
