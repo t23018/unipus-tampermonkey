@@ -2,7 +2,7 @@
 // @name         U校园学习辅助面板
 // @name:zh-CN   U校园学习辅助面板
 // @namespace    https://github.com/kohl7614/unipus-helper
-// @version      0.1.0
+// @version      0.1.1
 // @description  在 U校园页面中分析题目、建议答案，并可选择自动填充或手动确认提交
 // @author       Copilot
 // @match        https://u.unipus.cn/*
@@ -25,11 +25,13 @@
     autoSubmit: false,
     autoPlayAudio: false,
     intervalSeconds: 8,
-    endpoint: '',
+    endpoint: 'https://api.siliconflow.cn/v1/chat/completions',
     apiKey: '',
-    model: 'gpt-4o-mini'
+    model: 'Qwen/Qwen2.5-7B-Instruct'
   };
   let settings = { ...defaults, ...GM_getValue(SETTINGS_KEY, {}) };
+  if (!settings.endpoint) settings.endpoint = defaults.endpoint;
+  if (settings.model === 'gpt-4o-mini') settings.model = defaults.model;
   let running = false;
   let timer = null;
   let lastHtml = '';
@@ -90,13 +92,13 @@
           <label><input id="unipus-autoplay" type="checkbox"> 自动播放音频</label>
         </div>
         <label>AI 接口地址
-          <input id="unipus-endpoint" type="url" placeholder="https://api.example.com/v1/chat/completions">
+          <input id="unipus-endpoint" type="url" placeholder="https://api.siliconflow.cn/v1/chat/completions">
         </label>
         <label>API Key
           <input id="unipus-key" type="password" autocomplete="off">
         </label>
         <label>模型
-          <input id="unipus-model" type="text" placeholder="gpt-4o-mini">
+          <input id="unipus-model" type="text" placeholder="Qwen/Qwen2.5-7B-Instruct">
         </label>
         <label>检测间隔（秒）
           <input id="unipus-interval" type="number" min="3" max="300" step="1">
