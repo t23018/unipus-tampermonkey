@@ -2,7 +2,7 @@
 // @name         U校园学习辅助面板
 // @name:zh-CN   U校园学习辅助面板
 // @namespace    https://github.com/kohl7614/unipus-helper
-// @version      0.3.0
+// @version      0.3.1
 // @description  检索本地题库与 GitHub 上的 U校园公开答案知识库
 // @author       Copilot
 // @match        https://u.unipus.cn/*
