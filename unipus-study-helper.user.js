@@ -2,7 +2,7 @@
 // @name         U校园学习辅助面板
 // @name:zh-CN   U校园学习辅助面板
 // @namespace    https://github.com/kohl7614/unipus-helper
-// @version      0.2.0
+// @version      0.2.1
 // @description  在本地题库中查找 U校园题目，并可选择自动填充或提交
 // @author       Copilot
 // @match        https://u.unipus.cn/*
@@ -374,7 +374,9 @@
 
   async function lookupCurrentQuestion(showOutput = true) {
     const question = getCurrentQuestion();
-    const stem = (document.getElementById('unipus-question').value || question?.stem || '').trim();
+    const stem = (running
+      ? question?.stem
+      : document.getElementById('unipus-question').value || question?.stem || '').trim();
     const key = normalizeQuestion(stem);
     if (!key) {
       if (showOutput) setOutput('当前页面未识别到题干，请先点击“读取当前题”或手动输入。');
