@@ -2,14 +2,16 @@
 // @name         U校园学习辅助面板
 // @name:zh-CN   U校园学习辅助面板
 // @namespace    https://github.com/kohl7614/unipus-helper
-// @version      0.2.1
-// @description  在本地题库中查找 U校园题目，并可选择自动填充或提交
+// @version      0.3.0
+// @description  检索本地题库与 GitHub 上的 U校园公开答案知识库
 // @author       Copilot
 // @match        https://u.unipus.cn/*
 // @match        https://*.unipus.cn/*
 // @grant        GM_addStyle
 // @grant        GM_getValue
 // @grant        GM_setValue
+// @grant        GM_xmlhttpRequest
+// @connect      raw.githubusercontent.com
 // @run-at       document-end
 // ==/UserScript==
 
@@ -29,6 +31,7 @@
   let settings = { ...defaults, ...GM_getValue(SETTINGS_KEY, {}) };
   let questionBank = GM_getValue(BANK_KEY, []);
   if (!Array.isArray(questionBank)) questionBank = [];
+  let remoteBooks = [];
   let running = false;
   let timer = null;
   let lastQuestionKey = '';
@@ -73,6 +76,52 @@
     GM_setValue(SETTINGS_KEY, settings);
   }
 
+  function fetchPublicText(url) {
+    return new Promise((resolve, reject) => {
+      GM_xmlhttpRequest({
+        method: 'GET',
+        url,
+        timeout: 30000,
+        onload(response) {
+          if (response.status < 200 || response.status >= 300) {
+            reject(new Error(`GitHub 返回 HTTP ${response.status}`));
+            return;
+          }
+          resolve(response.responseText);
+        },
+        onerror() { reject(new Error('无法连接 GitHub，请检查网络')); },
+        ontimeout() { reject(new Error('读取 GitHub 题库超时')); }
+      });
+    });
+  }
+
+  async function loadRemoteCatalog() {
+    const select = document.getElementById('unipus-book');
+    try {
+      const indexUrl = 'https://raw.githubusercontent.com/Han-maker-wp/unipus-agent/main/knowledge/INDEX.md';
+      const index = await fetchPublicText(indexUrl);
+      const paths = new Set();
+      for (const match of index.matchAll(/\]\(\.\/(.+?\.md)\)/g)) {
+        paths.add(`knowledge/${match[1]}`);
+      }
+      remoteBooks = [...paths]
+        .filter(path => !path.endsWith('/INDEX.md'))
+        .map(path => ({
+          path,
+          name: path.split('/').pop().replace(/\.md$/i, '')
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+
+      select.replaceChildren(new Option('选择教材（共 ' + remoteBooks.length + ' 本）', ''));
+      for (const book of remoteBooks) {
+        select.add(new Option(book.name, book.path));
+      }
+    } catch (error) {
+      select.replaceChildren(new Option('教材目录加载失败', ''));
+      setOutput(`GitHub 教材目录读取失败：${error.message}`);
+    }
+  }
+
   function createPanel() {
     if (document.getElementById('unipus-study-panel')) return;
 
@@ -91,6 +140,12 @@
           <label><input id="unipus-autonext" type="checkbox"> 提交后自动下一题</label>
           <label><input id="unipus-autoplay" type="checkbox"> 自动播放音频</label>
         </div>
+        <label>GitHub 开源题库教材
+          <select id="unipus-book">
+            <option value="">正在读取教材目录…</option>
+          </select>
+        </label>
+        <small>来源：Han-maker-wp/unipus-agent（MIT）；题目内容仅在本机匹配。</small>
         <label>题干
           <textarea id="unipus-question" placeholder="读取当前页面题干，或在此手动输入"></textarea>
         </label>
@@ -105,10 +160,13 @@
           <button type="button" id="unipus-search">查找本地题库</button>
         </div>
         <div class="unipus-actions">
+          <button type="button" id="unipus-remote-search">搜索 GitHub 题库</button>
           <button type="button" id="unipus-save">保存题目和答案</button>
+        </div>
+        <div class="unipus-actions">
           <button type="button" id="unipus-run" class="secondary">开始观察</button>
         </div>
-        <pre id="unipus-output">本地题库为空。先录入并保存已确认的题目与答案。</pre>
+        <pre id="unipus-output">可选择教材搜索 GitHub 公开知识库；本地题库也可保存自己的已核实答案。</pre>
       </div>
     `;
     document.documentElement.appendChild(panel);
@@ -141,10 +199,12 @@
     });
     document.getElementById('unipus-read').addEventListener('click', readCurrentQuestion);
     document.getElementById('unipus-search').addEventListener('click', () => lookupCurrentQuestion(true));
+    document.getElementById('unipus-remote-search').addEventListener('click', searchRemoteQuestionBank);
     document.getElementById('unipus-save').addEventListener('click', saveCurrentQuestion);
     document.getElementById('unipus-run').addEventListener('click', updateRunningState);
 
     makeDraggable(panel);
+    loadRemoteCatalog();
   }
 
   function makeDraggable(panel) {
@@ -405,6 +465,88 @@
       }
     }
     if (showOutput) setOutput(`${status}\n答案：${record.answer}`);
+  }
+
+  function getSearchTerms(text) {
+    const stopWords = new Set([
+      'the', 'and', 'for', 'are', 'but', 'not', 'you', 'your', 'with', 'from',
+      'that', 'this', 'what', 'which', 'when', 'where', 'who', 'why', 'how',
+      'does', 'did', 'has', 'have', 'was', 'were', 'will', 'would', 'can',
+      'could', 'should', 'into', 'about', 'than', 'then', 'they', 'their',
+      'them', 'there', 'these', 'those', 'its', 'his', 'her', 'our'
+    ]);
+    const terms = new Set(
+      (String(text).toLocaleLowerCase().match(/[a-z0-9]{2,}/g) || [])
+        .filter(term => !stopWords.has(term))
+    );
+    for (const phrase of String(text).match(/[\u3400-\u9fff]{2,}/g) || []) {
+      for (let size = 2; size <= Math.min(4, phrase.length); size++) {
+        for (let i = 0; i <= phrase.length - size; i += size) {
+          terms.add(phrase.slice(i, i + size));
+        }
+      }
+    }
+    return [...terms].slice(0, 30);
+  }
+
+  async function searchRemoteQuestionBank() {
+    const bookPath = document.getElementById('unipus-book').value;
+    const query = (
+      document.getElementById('unipus-question').value ||
+      getCurrentQuestion()?.stem ||
+      ''
+    ).trim();
+    if (!bookPath) {
+      setOutput('请先从教材列表中选择对应教材。');
+      return;
+    }
+    const terms = getSearchTerms(query);
+    if (!terms.length) {
+      setOutput('请先点击“读取当前题”或输入单元、小节名或题干关键词。');
+      return;
+    }
+
+    setOutput('正在读取并搜索 GitHub 开源题库…');
+    try {
+      const encodedPath = bookPath.split('/').map(encodeURIComponent).join('/');
+      const url = `https://raw.githubusercontent.com/Han-maker-wp/unipus-agent/main/${encodedPath}`;
+      const markdown = await fetchPublicText(url);
+      const lines = markdown.split(/\r?\n/);
+      const matches = [];
+
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i].toLocaleLowerCase();
+        const score = terms.reduce((total, term) => total + (line.includes(term) ? 1 : 0), 0);
+        if (score > 0) matches.push({ index: i, score });
+      }
+      matches.sort((a, b) => b.score - a.score || a.index - b.index);
+
+      const excerpts = [];
+      for (const match of matches) {
+        let headingIndex = match.index;
+        while (headingIndex > 0 && !/^#{1,4}\s/.test(lines[headingIndex])) headingIndex--;
+        const start = /^#{1,4}\s/.test(lines[headingIndex])
+          ? headingIndex
+          : Math.max(0, match.index - 1);
+        const end = Math.min(lines.length, Math.max(match.index + 4, start + 5));
+        const excerpt = lines.slice(start, end).join('\n').trim();
+        if (excerpt && !excerpts.includes(excerpt)) excerpts.push(excerpt);
+        if (excerpts.length >= 5) break;
+      }
+
+      if (!excerpts.length) {
+        setOutput(`在“${remoteBooks.find(book => book.path === bookPath)?.name || '所选教材'}”中未找到关键词匹配。`);
+        return;
+      }
+      setOutput([
+        `GitHub 题库候选内容（${excerpts.length} 条）`,
+        '请根据单元、小节和题号核对；此搜索只显示参考内容，不会自动填答案或提交。',
+        '',
+        ...excerpts.map((excerpt, index) => `【候选 ${index + 1}】\n${excerpt}`)
+      ].join('\n'));
+    } catch (error) {
+      setOutput(`GitHub 题库搜索失败：${error.message}`);
+    }
   }
 
   function maybeAutoPlayAudio() {
